@@ -476,3 +476,81 @@ def test_test_mode_sends_everything_to_one_inbox_and_limits_deals(env):
     svc.process("900000000001")
     assert graph.mail[0]["to"] == ["alex@samiad.com"]
     assert set(xero.contact_emails.values()) == {"alex@samiad.com"}
+
+
+# --- live issues, 13 Oct 2026 (Roxane Sarah Levy, deal 522368553170) -------------------------
+
+def test_deal_fees_written_not_hubspot_calculated_totals(env):
+    """HubSpot refuses writes to net/gross_total_calculated; we fill the fee fields they add up."""
+    svc, hs, xero, graph, teams = env
+    real_update = hs.update
+
+    def strict_update(obj, oid, props):
+        bad = [k for k in props if k.endswith("_calculated") or k == "remaining_balance"]
+        if bad:
+            raise RuntimeError(f"HubSpot 400: {bad[0]} is a calculated property")
+        real_update(obj, oid, props)
+    hs.update = strict_update
+    svc.process("900000000001")
+    d = hs.deals["900000000001"]
+    assert (D(d["net_price"]), D(d["gross_price"]), D(d["insurance_fee"])) == (D(1350), D(1900), D(12))
+    assert D(d["invoice_amount"]) == D(1362)
+    assert not any(t == "Couldn't update deal totals" for t, _ in teams.posts)
+
+
+def test_sharepoint_full_still_emails_and_files_later(env):
+    """Graph 507 quotaLimitReached on upload: emails still go, files are saved once space is back."""
+    svc, hs, xero, graph, teams = env
+    real_upload = graph.upload
+
+    def full(folder, name, data):
+        raise RuntimeError("Graph POST ... returned 507: quotaLimitReached 2026-10-13T10:05:01")
+    graph.upload = full
+    svc.process("900000000001")
+    assert graph.mail and graph.mail[0]["subject"].startswith("Confirmation")   # salesperson email went
+    assert xero.emailed == ["id-900000000001"]                                  # Xero email went
+    assert not graph.files
+    assert [t for t, _ in teams.posts].count("Couldn't save documents to SharePoint") == 1  # once, not per file
+    assert svc.sget("unsent:900000000001") is None
+
+    svc.retry_pending_uploads()                  # next run, still full: nothing lost
+    assert not graph.files
+    graph.upload = real_upload
+    svc.retry_pending_uploads()                  # space freed: files land in the booking folder
+    assert any(f.endswith("Confirmation & Invoice v1 - Rossi family.pdf") for f in graph.files)
+    assert any("Visa Letter v1" in f for f in graph.files)
+    assert not (svc.s.data_dir / "pending_uploads" / "900000000001").exists()
+
+
+def test_unfinished_send_is_completed_on_next_run(env):
+    """If the emails fail part-way after the invoice exists, a later run finishes them."""
+    svc, hs, xero, graph, teams = env
+    real_send = graph.send_mail
+
+    def down(*a, **k):
+        raise RuntimeError("Graph 503")
+    graph.send_mail = down
+    with pytest.raises(RuntimeError):
+        svc.process("900000000001")
+    assert "900000000001" in xero.invoices and not xero.emailed
+    graph.send_mail = real_send
+    svc.process("900000000001")
+    assert len(xero.invoices) == 1                                   # no second invoice
+    assert graph.mail[0]["subject"].startswith("Confirmation")
+    assert xero.emailed == ["id-900000000001"]
+    assert svc.sget("unsent:900000000001") is None
+
+
+def test_resend_queues_confirmation_for_already_invoiced_deal(env):
+    svc, hs, xero, graph, teams = env
+    svc.process("900000000001")
+    graph.mail.clear(); xero.emailed.clear()
+    print(svc.queue_resend("900000000001"))
+    svc.process("900000000001", xero_changed=True)
+    assert graph.mail[0]["subject"].startswith("Confirmation") and xero.emailed == ["id-900000000001"]
+
+
+def test_error_alert_signature_ignores_changing_numbers():
+    a = flows._sig(RuntimeError("Graph 507 quotaLimitReached at 2026-10-13T10:05:01 id 1b2c3d4e-aaaa-bbbb-cccc-111122223333"))
+    b = flows._sig(RuntimeError("Graph 507 quotaLimitReached at 2026-10-13T11:05:09 id 9f2c3d4e-aaaa-bbbb-cccc-111122229999"))
+    assert a == b

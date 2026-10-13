@@ -25,6 +25,18 @@ DEAL_PROPS = [
     "invoiced_date", "visa_pack_sent_date", "resync_to_xero", "approve_change",
     "samiad_managed", "samiad_status", "samiad_notes",
 ]
+# student fee field -> the deal field it adds up into. HubSpot works out the deal's
+# net/gross "Calculated" totals from these itself (they are calculated properties and refuse writes).
+DEAL_FEE_FIELDS = {
+    "net_price__": "net_price",
+    "gross_price__": "gross_price",
+    "insurance_fee__": "insurance_fee",
+    "airport_transfer_fee": "airport_transfer_fee",
+    "ensuite_supplement": "ensuite_supplement_fee",
+    "unaccompanied_minor_fee": "unaccompanied_minor_fee",
+    "pre_post_online_course__": "pre___post_online_english_fee",
+}
+DEAL_PROPS += list(DEAL_FEE_FIELDS.values())
 COMPANY_PROPS = ["name", "billing_basis", "xero_contact_id", "hubspot_owner_id", "domain"]
 PARENT_PROPS = ["firstname", "lastname", "email", "contact_type", "xero_contact_id"]
 

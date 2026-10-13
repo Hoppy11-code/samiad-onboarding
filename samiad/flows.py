@@ -14,7 +14,7 @@ from decimal import Decimal
 
 from . import documents as docs
 from . import emails
-from .clients.hubspot import DEAL_PROPS, HubSpot
+from .clients.hubspot import DEAL_FEE_FIELDS, DEAL_PROPS, HubSpot
 from .clients.microsoft import Graph, Teams
 from .clients.xero import Xero, invoice_line_signature
 from .config import Settings
@@ -54,6 +54,11 @@ def _year(value) -> str | None:
         return str(int(float(value)))
     except ValueError:
         return None
+
+
+def _sig(e) -> str:
+    """An error's signature for 'alert once': without the ids, dates and times that change each run."""
+    return re.sub(r"[0-9a-f]{8}-[0-9a-f-]{27,}|\d+", "#", str(e))[:120]
 
 
 def _hs_time(value) -> datetime | None:
@@ -121,7 +126,10 @@ class Service:
         else:
             lines.append(f"⚠️ Xero shows £{chain.invoiced} for this booking but HubSpot says £{target}. "
                          "Please check Xero.")
-        lines.append("Documents: Confirmation & Invoice (Word + PDF) and visa letters (Word) are in the "
+        pending = (self._pending_dir() / _safe(ctx.deal_id)).exists()
+        lines.append("Documents: SharePoint wouldn't take them yet; they'll be saved to the booking's folder "
+                     "automatically once it does." if chain is not None and pending else
+                     "Documents: Confirmation & Invoice (Word + PDF) and visa letters (Word) are in the "
                      "booking's folder." if chain is not None else
                      f"Documents: saved on the trial computer in data/shadow/{ctx.deal_id}.")
         lines.append(f"Emailed to {ctx.owner['name']} with the PDF; Xero emailed the invoice and payment link.")
@@ -146,10 +154,16 @@ class Service:
     # the hourly run
     # ------------------------------------------------------------------
     def run(self) -> None:
+        try:
+            self.retry_pending_uploads()
+        except Exception:
+            log.exception("retrying pending uploads failed")
+        retry_unsent = {k.split(":", 1)[1] for k in self.store.keys("unsent:") if self.store.get(k)} \
+            if not self.s.shadow_mode and hasattr(self.store, "keys") else set()
         cursor = _hs_time(self.sget("cursor")) or (self.now - timedelta(hours=2))
         quiet_until = self.now - timedelta(minutes=10)  # leave half-finished edits alone
         window = cursor - timedelta(minutes=15)
-        retry: set[str] = set(self.sget("deferred", []))        # waiting, blocked or errored
+        retry: set[str] = set(self.sget("deferred", [])) | retry_unsent  # waiting, blocked, errored, unsent
         from_hubspot: set[str] = set()
         from_xero: set[str] = set()
 
@@ -189,7 +203,7 @@ class Service:
                 self.alert(deal_id, "Booking automation hit an error",
                            [f"Deal {deal_id}: {str(e)[:300]}",
                             "It will retry next hour." if n < 6 else "Gave up after 6 tries: needs a person."],
-                           once_sig=f"{str(e)[:100]}:{n >= 6}")
+                           once_sig=f"{_sig(e)}:{n >= 6}")
         self.sset("deferred", sorted(next_retry))
         self.sset("cursor", quiet_until.isoformat())
 
@@ -263,7 +277,8 @@ class Service:
         # skip the Xero reads when nothing that matters has changed (saves the daily API budget)
         fingerprint = "|".join([basis.value, p.get("approve_change") or "", p.get("dealstage") or "",
                                 *[f"{l.description}={l.amount}" for l in lines]])
-        if managed and not xero_changed and self.sget(f"fp:{deal_id}") == fingerprint:
+        if managed and not xero_changed and self.sget(f"fp:{deal_id}") == fingerprint \
+                and not self.sget(f"unsent:{deal_id}"):
             return None
 
         # cutover: never touch bookings invoiced before switch-on
@@ -281,23 +296,24 @@ class Service:
         ctx = Ctx(deal_id, name, p, basis, students, lines, company, parent, b2b, customer, owner,
                   pipeline == PIPELINE_MINISTAY, agent_emails)
 
-        # Rule 0: the deal's totals come from its students
-        net_total = sum((s.stated_total(Basis.NET) for s in students), ZERO)
-        gross_total = sum((s.stated_total(Basis.GROSS) for s in students), ZERO)
+        # Rule 0: the deal's fee fields are the sum of its students' (HubSpot then works out the
+        # deal's net/gross "Calculated" totals itself; those refuse writes). invoice_amount is ours.
         target = total_of(lines)
         updates = {}
-        for prop, val in (("net_total_calculated", net_total), ("gross_total_calculated", gross_total),
-                          ("invoice_amount", target)):
-            if money(p.get(prop)) != val:
-                updates[prop] = str(val)
+        for student_prop, deal_prop in DEAL_FEE_FIELDS.items():
+            val = sum((money(s.p(student_prop)) for s in students), ZERO)
+            if money(p.get(deal_prop)) != val:
+                updates[deal_prop] = str(val)
+        if money(p.get("invoice_amount")) != target:
+            updates["invoice_amount"] = str(target)
         if updates:
             try:
-                self.write(deal_id, f"deal totals from students {updates}", self.hs.update, "deals",
+                self.write(deal_id, f"deal fees from students {updates}", self.hs.update, "deals",
                            deal_id, updates)
-            except Exception as e:  # e.g. a total that is a HubSpot calculated property
+            except Exception as e:
                 self.alert(deal_id, "Couldn't update deal totals",
                            [f"{name}: {str(e)[:200]}", "Invoicing carried on using the students' fees."],
-                           once_sig=str(e)[:80])
+                           once_sig=_sig(e))
 
         chain, raw = self.xero.chain(deal_id)
         if chain.base is None and (managed or chain.docs):
@@ -363,6 +379,14 @@ class Service:
             self.announce(ctx, done, target, None if self.s.shadow_mode else chain,
                           created=decision.action is Action.CREATE_BASE)
 
+        unsent = self.sget(f"unsent:{deal_id}")
+        if not changed and unsent:
+            self.send_out(ctx, Decimal(unsent["total"]), unsent.get("revised"),
+                          tuple(unsent["invoice"]) if unsent.get("invoice") else None)
+            self.alert(deal_id, f"Confirmation sent (delayed): {name}",
+                       [f"{ctx.customer}: the confirmation and invoice emails that didn't go out "
+                        f"earlier have now been sent to {ctx.owner['name']}."])
+
         self.payments(ctx, chain)
         self.sset(f"fp:{deal_id}", fingerprint)
         if not (self.sget(f"status:{deal_id}") or "").startswith("OK"):
@@ -396,6 +420,28 @@ class Service:
                    self.xero.set_contact_email, contact_id, ctx.owner["email"])
         self.write(ctx.deal_id, "Xero emails invoice to deal owner", self.xero.email_invoice, invoice_id)
 
+    def send_out(self, ctx: "Ctx", total: Decimal, revised: str | None, invoice: tuple | None):
+        """Documents + salesperson email + Xero's invoice email. Remembered until it has all gone,
+        so if anything fails part-way it is finished on a later run instead of being lost."""
+        key = f"unsent:{ctx.deal_id}"
+        self.sset(key, {"total": str(total), "revised": revised, "invoice": list(invoice) if invoice else None})
+        self.file_and_send_confirmation(ctx, total, revised=revised)
+        if invoice:
+            self.send_xero_invoice_to_owner(ctx, *invoice)
+        self.sset(key, None)
+
+    def queue_resend(self, deal_id: str) -> str:
+        """Re-send the confirmation and the Xero invoice email for a booking (e.g. after a failure
+        before this safety net existed). Goes out on the deal's next run."""
+        chain, raw = self.xero.chain(deal_id)
+        if chain.base is None:
+            return f"{deal_id}: no invoice in Xero, nothing to re-send"
+        latest = [chain.base, *chain.topups][-1]
+        inv = raw[latest.number]
+        self.sset(f"unsent:{deal_id}", {"total": str(chain.invoiced), "revised": None,
+                                        "invoice": [inv["Contact"]["ContactID"], inv["InvoiceID"]]})
+        return f"{deal_id}: queued confirmation £{chain.invoiced} + Xero email for invoice {latest.number}"
+
     def create_base(self, ctx: "Ctx", target: Decimal):
         contact_id = self.xero_contact(ctx)
         due = date.today() + timedelta(days=self.s.payment_terms_days)
@@ -406,9 +452,7 @@ class Service:
         self.write(ctx.deal_id, "mark deal managed", self.hs.update, "deals", ctx.deal_id, {
             "samiad_managed": "true", "xero_invoice_number": ctx.deal_id,
             "invoiced_date": date.today().isoformat(), "invoice_amount": str(target)})
-        self.file_and_send_confirmation(ctx, target, revised=None)
-        if inv:
-            self.send_xero_invoice_to_owner(ctx, contact_id, inv["InvoiceID"])
+        self.send_out(ctx, target, None, (contact_id, inv["InvoiceID"]) if inv else None)
         done = f"Invoice {ctx.deal_id} created for £{target} ({ctx.basis.value})."
         self.note(ctx, done)
         return done
@@ -421,8 +465,7 @@ class Service:
                    self.xero.replace_invoice_lines, base["InvoiceID"], ctx.lines, self.s.account_codes,
                    ctx.ministay, f"edit-{ctx.deal_id}-{lines_hash(ctx.lines)}")
         reason = f"invoice updated from £{chain.invoiced} to £{decision.amount}"
-        self.file_and_send_confirmation(ctx, decision.amount, revised=reason)
-        self.send_xero_invoice_to_owner(ctx, base["Contact"]["ContactID"], base["InvoiceID"])
+        self.send_out(ctx, decision.amount, reason, (base["Contact"]["ContactID"], base["InvoiceID"]))
         done = f"Invoice {chain.base.number} edited: {reason}."
         self.note(ctx, done)
         return done
@@ -438,9 +481,7 @@ class Service:
                          ministay=ctx.ministay, due=date.today() + timedelta(days=self.s.payment_terms_days),
                          idem=f"topup-{number}")
         reason = f"price up £{amount}, top-up invoice {number}"
-        self.file_and_send_confirmation(ctx, chain.invoiced + amount, revised=reason)
-        if inv:
-            self.send_xero_invoice_to_owner(ctx, contact_id, inv["InvoiceID"])
+        self.send_out(ctx, chain.invoiced + amount, reason, (contact_id, inv["InvoiceID"]) if inv else None)
         done = f"Top-up invoice {number} raised for £{amount}."
         self.note(ctx, done)
         return done
@@ -468,7 +509,7 @@ class Service:
                 f"{ctx.name}: credit note {number} for £{amount} leaves £{remaining} overpaid.",
                 "A refund (or carrying it forward) needs a person to arrange."], once_sig=number)
         reason = f"price down £{amount}, credit note {number}"
-        self.file_and_send_confirmation(ctx, chain.invoiced - amount, revised=reason)
+        self.send_out(ctx, chain.invoiced - amount, reason, None)
         done = f"Credit note {number} raised for £{amount}."
         self.note(ctx, done)
         return done
@@ -494,12 +535,50 @@ class Service:
                                 ctx.owner["name"], ctx.owner["email"], total, received, outstanding)
 
     def save(self, ctx: "Ctx", filename: str, data: bytes):
+        """File a document in the booking's folder. If SharePoint refuses (full, down), the file is
+        kept on the service's disk and retried every run, so emails never wait on SharePoint."""
         folder = self.folder(ctx)
         if self.s.shadow_mode:
             out = self.s.data_dir / "shadow" / _safe(ctx.deal_id)
             out.mkdir(parents=True, exist_ok=True)
             (out / filename).write_bytes(data)
-        self.write(ctx.deal_id, f"upload {filename}", self._upload, folder, filename, data)
+        try:
+            self.write(ctx.deal_id, f"upload {filename}", self._upload, folder, filename, data)
+        except Exception as e:
+            log.exception("upload of %s for %s failed; kept for retry", filename, ctx.deal_id)
+            self._keep_for_retry(ctx.deal_id, folder, filename, data)
+            self.alert(ctx.deal_id, "Couldn't save documents to SharePoint", [
+                f"{ctx.name}: {str(e)[:200]}",
+                "Emails still went out with the PDF attached. The files are kept safe and will be saved "
+                "to the booking folder automatically once SharePoint accepts them."], once_sig=_sig(e))
+
+    def _pending_dir(self):
+        return self.s.data_dir / "pending_uploads"
+
+    def _keep_for_retry(self, deal_id, folder, filename, data):
+        d = self._pending_dir() / _safe(deal_id)
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "_folder.txt").write_text(folder)
+        (d / filename).write_bytes(data)
+
+    def retry_pending_uploads(self):
+        root = self._pending_dir()
+        if self.s.shadow_mode or not root.exists():
+            return
+        for d in sorted(p for p in root.iterdir() if p.is_dir()):
+            folder = (d / "_folder.txt").read_text()
+            try:
+                for f in sorted(d.iterdir()):
+                    if f.name != "_folder.txt":
+                        self.write(d.name, f"upload {f.name} (retry)", self._upload, folder, f.name, f.read_bytes())
+                        f.unlink()
+            except Exception as e:
+                log.warning("pending uploads for %s still failing: %s", d.name, e)
+                continue
+            (d / "_folder.txt").unlink()
+            d.rmdir()
+            self.alert(d.name, "Documents saved to SharePoint",
+                       [f"Deal {d.name}: the documents that couldn't be saved earlier are now in the folder."])
 
     def _upload(self, folder, filename, data):
         self.graph.ensure_folder(folder)

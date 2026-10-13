@@ -84,11 +84,16 @@ def main(argv=None) -> int:
     ap.add_argument("--deal")
     ap.add_argument("--report", action="store_true")
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--resend", help="deal id: re-send its confirmation + Xero invoice email")
     a = ap.parse_args(argv)
 
     svc = build()
     if a.check:
         return check(svc)
+    if a.resend:
+        print(svc.queue_resend(a.resend))
+        svc.process(a.resend, xero_changed=True)
+        return 0
     if a.deal:
         svc.process(a.deal)
         return 0

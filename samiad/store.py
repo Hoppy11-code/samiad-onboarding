@@ -34,6 +34,11 @@ class Store:
         )
         self.db.commit()
 
+    def keys(self, prefix: str) -> list[str]:
+        rows = self.db.execute("select key from kv where key like ? escape '\\'",
+                               (prefix.replace("_", "\\_").replace("%", "\\%") + "%",)).fetchall()
+        return [r[0] for r in rows]
+
     # audit --------------------------------------------------------------
     def log(self, deal_id: str, action: str, detail: dict | str, shadow: bool) -> None:
         self.db.execute(
