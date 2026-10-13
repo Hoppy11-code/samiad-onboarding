@@ -554,3 +554,18 @@ def test_error_alert_signature_ignores_changing_numbers():
     a = flows._sig(RuntimeError("Graph 507 quotaLimitReached at 2026-10-13T10:05:01 id 1b2c3d4e-aaaa-bbbb-cccc-111122223333"))
     b = flows._sig(RuntimeError("Graph 507 quotaLimitReached at 2026-10-13T11:05:09 id 9f2c3d4e-aaaa-bbbb-cccc-111122229999"))
     assert a == b
+
+
+def test_resend_deals_variable_sends_once(env):
+    svc, hs, xero, graph, teams = env
+    svc.process("900000000001")
+    graph.mail.clear(); xero.emailed.clear()
+    svc.s = replace(svc.s, resend_deals=frozenset({"900000000001"}))
+    for name in ("students_modified_since", "closed_won_deals_modified_since"):
+        setattr(hs, name, lambda since: [])
+    hs.contact_deals = lambda cid: []
+    xero.invoices_modified_since = lambda since: []
+    svc.run()
+    assert len(graph.mail) == 1 and xero.emailed == ["id-900000000001"]
+    svc.run()                                   # never twice, even with the variable still set
+    assert len(graph.mail) == 1

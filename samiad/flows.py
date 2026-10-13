@@ -160,6 +160,14 @@ class Service:
             log.exception("retrying pending uploads failed")
         retry_unsent = {k.split(":", 1)[1] for k in self.store.keys("unsent:") if self.store.get(k)} \
             if not self.s.shadow_mode and hasattr(self.store, "keys") else set()
+        for d in sorted(self.s.resend_deals):   # one-off re-sends asked for in Railway Variables
+            if not self.sget(f"resent:{d}"):
+                try:
+                    log.info(self.queue_resend(d))
+                    retry_unsent.add(d)
+                except Exception:
+                    log.exception("couldn't queue re-send for %s", d)
+                self.sset(f"resent:{d}", True)
         cursor = _hs_time(self.sget("cursor")) or (self.now - timedelta(hours=2))
         quiet_until = self.now - timedelta(minutes=10)  # leave half-finished edits alone
         window = cursor - timedelta(minutes=15)
