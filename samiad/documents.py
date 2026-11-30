@@ -24,6 +24,7 @@ CAMPUS_ADDRESSES = {
     "Marlborough College": "Bath Road, Marlborough, Wiltshire SN8 1PA",
     "The Oratory School": "Woodcote, Reading RG8 0PJ",
     "The Leys School": "Trumpington Road, Cambridge CB2 7AD",
+    "Bradfield College": "Bradfield, Reading, Berkshire RG7 6AU",
 }
 
 
@@ -143,10 +144,12 @@ MINISTAY_ADDRESS_PLACEHOLDER = "[ADD MINISTAY ADDRESS]"
 
 
 def visa_docx(b: BookingDocs, student_index: int, ministay: bool = False) -> bytes:
-    """Ministay uses the same group letter; staff type the address into the Word file in Teams."""
+    """Ministay uses the same group letter. The address comes from the student's Campus
+    (CAMPUS_ADDRESSES); if that campus has no known address, the letter carries a
+    placeholder for staff to fill in the Word file in Teams."""
     ctx = b.context()
     ctx["s"] = ctx["students"][student_index]
-    if ministay:
+    if ministay and not ctx["s"].get("campus_address"):
         ctx["s"]["campus_address"] = MINISTAY_ADDRESS_PLACEHOLDER
     return _render(f"visa_{_suffix(b.basis)}.docx", ctx)
 

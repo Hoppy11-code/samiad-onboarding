@@ -102,7 +102,8 @@ To change wording: edit the source file in Word, then re-run the script.
 Ministay bookings (always B2B groups, always invoiced net) use the same
 templates. Their visa letters say **[ADD MINISTAY ADDRESS]**: staff type the
 address into the Word file in Teams, and the 50% pack waits (with one Teams
-alert) until they have. Still to come: the real 50%
+alert) until they have. The 50% email links the Ministay pre-arrival pack
+(`MINISTAY_PRE_ARRIVAL_GUIDE_URL` / `MINISTAY_PRE_ARRIVAL_PAGE_URL`), never the summer one. Still to come: the real 50%
 email wording (`templates/emails/fifty_percent.html`).
 
 ## Known limits / to check at first test

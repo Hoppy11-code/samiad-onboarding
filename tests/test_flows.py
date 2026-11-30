@@ -444,6 +444,7 @@ def test_ministay_waits_for_address_then_sends(env):
     from samiad.rules import PIPELINE_MINISTAY
     svc, hs, xero, graph, teams = env
     hs.deals["900000000001"]["pipeline"] = PIPELINE_MINISTAY
+    hs.contacts["s1"]["campus"] = "Ministay - Unknown Host"      # campus with no address on file
     hs.companies["c1"] = {"name": "Agency X"}                    # no basis set: Ministay is net anyway
     hs.deal_company_map["900000000001"] = "c1"
     svc.process("900000000001")
@@ -569,3 +570,35 @@ def test_resend_deals_variable_sends_once(env):
     assert len(graph.mail) == 1 and xero.emailed == ["id-900000000001"]
     svc.run()                                   # never twice, even with the variable still set
     assert len(graph.mail) == 1
+
+
+def test_pre_arrival_links_ministay_uses_own_pack(monkeypatch):
+    from samiad.flows import pre_arrival_links
+    monkeypatch.setenv("PRE_ARRIVAL_GUIDE_URL", "https://summer/guide")
+    monkeypatch.setenv("PRE_ARRIVAL_PAGE_URL", "https://summer/page")
+    monkeypatch.setenv("ENGLISH_TEST_URL", "https://test")
+    monkeypatch.delenv("MINISTAY_PRE_ARRIVAL_GUIDE_URL", raising=False)
+    monkeypatch.delenv("MINISTAY_PRE_ARRIVAL_PAGE_URL", raising=False)
+    assert pre_arrival_links(False)["pre_arrival_guide_url"] == "https://summer/guide"
+    m = pre_arrival_links(True)
+    assert m["pre_arrival_guide_url"] == "" and m["pre_arrival_page_url"] == ""   # never the summer pack
+    assert m["english_test_url"] == "https://test"
+    monkeypatch.setenv("MINISTAY_PRE_ARRIVAL_GUIDE_URL", "https://ministay/guide")
+    assert pre_arrival_links(True)["pre_arrival_guide_url"] == "https://ministay/guide"
+
+
+
+def test_ministay_visa_letter_uses_campus_address_when_known(env, monkeypatch):
+    from samiad.rules import PIPELINE_MINISTAY
+    from samiad import documents as docs
+    svc, hs, xero, graph, teams = env
+    monkeypatch.setitem(docs.CAMPUS_ADDRESSES, "Ministay - Test Host", "1 Host Road, Testville TE1 1ST")
+    hs.deals["900000000001"]["pipeline"] = PIPELINE_MINISTAY
+    hs.contacts["s1"]["campus"] = "Ministay - Test Host"
+    hs.companies["c1"] = {"name": "Agency X"}
+    hs.deal_company_map["900000000001"] = "c1"
+    svc.process("900000000001")
+    xero.pay("900000000001", "700")
+    svc.process("900000000001", xero_changed=True)
+    assert any(m["subject"].startswith("Visa letters") for m in graph.mail)   # no waiting for staff
+    assert not any(t == "Ministay visa letters need the address" for t, _ in teams.posts)

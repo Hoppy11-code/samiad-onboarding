@@ -32,6 +32,18 @@ def _safe(name: str) -> str:
     return re.sub(r'[\\/:*?"<>|#%]+', "-", name).strip(" .") or "Unnamed"
 
 
+def pre_arrival_links(ministay: bool) -> dict:
+    """Links for the 50% email. Ministay has its own pre-arrival pack and never
+    falls back to the summer one; the English test is shared unless overridden."""
+    pre = "MINISTAY_" if ministay else ""
+    test = os.environ.get("ENGLISH_TEST_URL", "")
+    if ministay:
+        test = os.environ.get("MINISTAY_ENGLISH_TEST_URL", test)
+    return {"pre_arrival_guide_url": os.environ.get(f"{pre}PRE_ARRIVAL_GUIDE_URL", ""),
+            "pre_arrival_page_url": os.environ.get(f"{pre}PRE_ARRIVAL_PAGE_URL", ""),
+            "english_test_url": test}
+
+
 def lines_signature(lines) -> list[tuple[str, str]]:
     return sorted((" ".join(l.description.split()), str(l.amount)) for l in lines)
 
@@ -677,9 +689,7 @@ class Service:
                              deal_name=ctx.name, deal_id=ctx.deal_id, customer_name=ctx.customer,
                              received=docs.gbp(chain.paid), total=docs.gbp(chain.invoiced),
                              visa_count=len(attachments),
-                             pre_arrival_guide_url=os.environ.get("PRE_ARRIVAL_GUIDE_URL", ""),
-                             pre_arrival_page_url=os.environ.get("PRE_ARRIVAL_PAGE_URL", ""),
-                             english_test_url=os.environ.get("ENGLISH_TEST_URL", ""))
+                             **pre_arrival_links(ctx.ministay))
         self.write(ctx.deal_id, f"email visa pack to {ctx.owner['email']}", self.graph.send_mail,
                    self.s.mail_from, [ctx.owner["email"]],
                    f"Visa letters & pre-arrival - {ctx.name} ({ctx.deal_id})", html, attachments)
