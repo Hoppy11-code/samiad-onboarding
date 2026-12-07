@@ -6,7 +6,6 @@ import pytest
 from samiad import rules as r
 from samiad.rules import Action, Basis, Chain, ChainDoc, Student
 
-LIMIT = D("1000")
 
 
 def student(cid="1", net="1350", gross="1900", insurance="12", transfer="0", ensuite="0",
@@ -77,53 +76,53 @@ def lines_for(total):
 
 
 def test_new_booking_creates_base():
-    d = r.decide(Chain("513409122543"), lines_for("2684"), LIMIT)
+    d = r.decide(Chain("513409122543"), lines_for("2684"))
     assert d.action is Action.CREATE_BASE and d.amount == D("2684")
 
 
 def test_unpaid_price_change_edits_base():
     chain = Chain("1", [ChainDoc("1", D("2684"))])
-    d = r.decide(chain, lines_for("3000"), LIMIT)
+    d = r.decide(chain, lines_for("3000"))
     assert d.action is Action.EDIT_BASE and d.amount == D("3000") and not d.needs_approval
 
 
 def test_unpaid_change_folds_unpaid_topups_back_in():
     chain = Chain("1", [ChainDoc("1", D("1000")), ChainDoc("1-1", D("200"))])
-    d = r.decide(chain, lines_for("1300"), LIMIT)
+    d = r.decide(chain, lines_for("1300"))
     assert d.action is Action.EDIT_BASE and d.void_topups == ["1-1"]
 
 
 def test_price_rise_after_part_payment_raises_topup():
     chain = Chain("1", [ChainDoc("1", D("2684"), paid=D("1342"))])
-    d = r.decide(chain, lines_for("2900"), LIMIT)
+    d = r.decide(chain, lines_for("2900"))
     assert d.action is Action.TOP_UP and d.amount == D("216")
     assert chain.next_number(credit=False) == "1-1"
 
 
 def test_price_drop_after_part_payment_raises_credit():
     chain = Chain("1", [ChainDoc("1", D("2684"), paid=D("1342"))])
-    d = r.decide(chain, lines_for("2500"), LIMIT)
+    d = r.decide(chain, lines_for("2500"))
     assert d.action is Action.CREDIT and d.amount == D("184") and not d.needs_approval
     assert chain.next_number(credit=True) == "1-CN1"
 
 
 def test_credit_bigger_than_balance_needs_approval_refund():
     chain = Chain("1", [ChainDoc("1", D("2684"), paid=D("2684"))])
-    d = r.decide(chain, lines_for("2000"), LIMIT)
+    d = r.decide(chain, lines_for("2000"))
     assert d.action is Action.CREDIT and d.needs_approval
     assert any("refund" in reason for reason in d.reasons)
 
 
-def test_big_change_needs_approval():
+def test_big_change_goes_through_without_approval():
     chain = Chain("1", [ChainDoc("1", D("2000"), paid=D("1000"))])
-    d = r.decide(chain, lines_for("3500"), LIMIT)
-    assert d.action is Action.TOP_UP and d.needs_approval
+    d = r.decide(chain, lines_for("3500"))
+    assert d.action is Action.TOP_UP and d.amount == D("1500") and not d.needs_approval
 
 
 def test_pascaline_case_never_creates_second_base():
     # Gross £3,334 paid in full; a re-run must not raise anything new.
     chain = Chain("513409122543", [ChainDoc("513409122543", D("3334"), paid=D("3334"))])
-    d = r.decide(chain, lines_for("3334"), LIMIT)
+    d = r.decide(chain, lines_for("3334"))
     assert d.action is Action.NONE
 
 
@@ -136,7 +135,7 @@ def test_voided_docs_ignored_but_numbers_not_reused():
 
 def test_same_total_but_lines_changed_and_unpaid_edits():
     chain = Chain("1", [ChainDoc("1", D("1000"))])
-    d = r.decide(chain, lines_for("1000"), LIMIT, base_lines_match=False)
+    d = r.decide(chain, lines_for("1000"), base_lines_match=False)
     assert d.action is Action.EDIT_BASE
 
 

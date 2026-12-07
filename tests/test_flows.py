@@ -327,17 +327,26 @@ def test_cutover_leaves_old_zapier_invoices_alone(env):
     assert hs.deals["900000000001"]["samiad_status"].startswith("Not managed")
 
 
-def test_big_change_waits_for_approval(env):
+def test_big_change_goes_out_without_approval(env):
     svc, hs, xero, graph, teams = env
     svc.process("900000000001")
     xero.pay("900000000001", "500")
     hs.contacts["s1"] = student("s1", net="3000")
     svc.process("900000000001")
-    assert "900000000001-1" not in xero.invoices
+    assert xero.invoices["900000000001-1"]["Total"] == D("1650")   # no tick needed, any size
+
+
+def test_refund_due_credit_still_waits_for_approval(env):
+    svc, hs, xero, graph, teams = env
+    svc.process("900000000001")
+    xero.pay("900000000001", "1362")                             # paid in full
+    hs.contacts["s1"] = student("s1", net="1000")                # price drops below what was paid
+    svc.process("900000000001")
+    assert "900000000001-CN1" not in xero.credit_notes
     assert hs.deals["900000000001"]["samiad_status"].startswith("Waiting for approval")
     hs.deals["900000000001"]["approve_change"] = "true"
     svc.process("900000000001")
-    assert xero.invoices["900000000001-1"]["Total"] == D("1650")
+    assert xero.credit_notes["900000000001-CN1"]["Total"] == D("350")   # 1362 paid - 1012 new total
     assert hs.deals["900000000001"]["approve_change"] == "false"
 
 
@@ -347,10 +356,10 @@ def test_stale_approval_tick_is_cleared_not_reused(env):
     hs.deals["900000000001"]["approve_change"] = "true"       # ticked with nothing pending
     svc.process("900000000001")
     assert hs.deals["900000000001"]["approve_change"] == "false"
-    xero.pay("900000000001", "500")
-    hs.contacts["s1"] = student("s1", net="3000")
+    xero.pay("900000000001", "1362")
+    hs.contacts["s1"] = student("s1", net="1000")
     svc.process("900000000001")
-    assert "900000000001-1" not in xero.invoices                # still waits for a fresh tick
+    assert "900000000001-CN1" not in xero.credit_notes              # still waits for a fresh tick
 
 
 def test_previous_season_deal_is_never_touched(env):

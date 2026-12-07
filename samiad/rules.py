@@ -226,8 +226,7 @@ class Decision:
     reasons: list[str] = field(default_factory=list)
 
 
-def decide(chain: Chain, target_lines: list[Line], approval_threshold: Decimal,
-           base_lines_match: bool = True) -> Decision:
+def decide(chain: Chain, target_lines: list[Line], base_lines_match: bool = True) -> Decision:
     """Decide what to do so the chain totals what the booking should cost.
 
     base_lines_match: whether the base invoice's current lines already equal
@@ -243,11 +242,7 @@ def decide(chain: Chain, target_lines: list[Line], approval_threshold: Decimal,
         # Nothing paid: keep one clean invoice. Fold any unpaid top-ups back in.
         if diff == ZERO and not chain.topups and base_lines_match:
             return Decision(Action.NONE)
-        d = Decision(Action.EDIT_BASE, target, void_topups=[t.number for t in chain.topups])
-        if abs(diff) > approval_threshold:
-            d.needs_approval = True
-            d.reasons.append(f"change of £{abs(diff)} is over the £{approval_threshold} limit")
-        return d
+        return Decision(Action.EDIT_BASE, target, void_topups=[t.number for t in chain.topups])
 
     if diff == ZERO:
         return Decision(Action.NONE)
@@ -261,9 +256,6 @@ def decide(chain: Chain, target_lines: list[Line], approval_threshold: Decimal,
                 f"credit of £{-diff} is more than the £{chain.outstanding} still owed, "
                 "so a refund would be due"
             )
-    if abs(diff) > approval_threshold:
-        d.needs_approval = True
-        d.reasons.append(f"change of £{abs(diff)} is over the £{approval_threshold} limit")
     return d
 
 

@@ -29,8 +29,8 @@ Agent — Build Spec").
   log. Run like this alongside Zapier before switching over.
 * **Cutover:** any deal that already has an invoice in Xero from before
   switch-on is marked *Not managed* and never touched.
-* Price changes over `APPROVAL_THRESHOLD` (default £1,000), or credits that
-  would need a refund, wait for someone to tick **Approve change** on the deal.
+* Price changes of any size go out automatically. Only credits that
+  would need a refund wait for someone to tick **Approve change** on the deal.
 * B2B bookings are blocked until the agent company has **Billing basis** set.
   B2C is always net. Nobody picks net or gross by hand.
 * If a student's fee fields don't add up to their total, the booking is

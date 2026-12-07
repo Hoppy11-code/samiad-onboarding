@@ -59,7 +59,6 @@ DEFAULT_ACCOUNT_CODES = {
 class Settings:
     # behaviour
     shadow_mode: bool
-    approval_threshold: Decimal
     data_dir: Path
     timezone: str
     run_hours: tuple[int, int]      # local hours, inclusive
@@ -101,7 +100,6 @@ def load() -> Settings:
     start, end = (int(x) for x in _env("RUN_HOURS", "9-17").split("-"))
     return Settings(
         shadow_mode=_bool("SHADOW_MODE", True),
-        approval_threshold=Decimal(_env("APPROVAL_THRESHOLD", "1000")),
         data_dir=data_dir,
         timezone=_env("TIMEZONE", "Europe/London"),
         run_hours=(start, end),

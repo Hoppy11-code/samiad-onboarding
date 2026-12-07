@@ -347,7 +347,7 @@ class Service:
         base_match = True
         if chain.base:
             base_match = invoice_line_signature(raw[chain.base.number]) == lines_signature(lines)
-        decision = decide(chain, lines, self.s.approval_threshold, base_lines_match=base_match)
+        decision = decide(chain, lines, base_lines_match=base_match)
 
         # stop a Xero quirk turning into an hourly "REVISED" loop
         if decision.action is Action.EDIT_BASE and not decision.void_topups and \
