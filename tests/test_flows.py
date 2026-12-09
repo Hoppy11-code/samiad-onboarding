@@ -611,3 +611,15 @@ def test_ministay_visa_letter_uses_campus_address_when_known(env, monkeypatch):
     svc.process("900000000001", xero_changed=True)
     assert any(m["subject"].startswith("Visa letters") for m in graph.mail)   # no waiting for staff
     assert not any(t == "Ministay visa letters need the address" for t, _ in teams.posts)
+
+
+def test_booked_transfer_with_no_fee_says_tbc_not_included():
+    from samiad import documents as docs
+    from samiad.rules import Basis, Student
+    st = Student("s9", student("s9"))                       # Return Transfers, fee 0
+    lines = docs.student_context(st, Basis.NET)["lines"]
+    t = next(l for l in lines if l["label"] == "Airport Transfers")
+    assert t["amount"] == "Fee to be confirmed"
+    st = Student("s9", {**student("s9"), "airport_transfer_fee": "120"})
+    t = next(l for l in docs.student_context(st, Basis.NET)["lines"] if l["label"] == "Airport Transfers")
+    assert t["amount"] == "£120.00"

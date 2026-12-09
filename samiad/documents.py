@@ -57,6 +57,10 @@ def clean_course(value: str | None) -> str:
     return re.sub(r"\s*\((SS|CS)\)\s*$", "", value or "").strip()
 
 
+# Transfers booked but no fee entered yet (airport not confirmed): never say "Included".
+TRANSFER_FEE_TBC = "Fee to be confirmed"
+
+
 def nights(s: Student) -> int | None:
     a, d = parse_date(s.p("arrival_dats")), parse_date(s.p("departure_date"))
     return (d - a).days if a and d and d > a else None
@@ -73,7 +77,7 @@ def student_context(s: Student, basis: Basis) -> dict:
         if amt != ZERO:
             lines.append({"label": label, "amount": f"£{gbp(amt)}"})
         elif prop == "airport_transfer_fee":
-            lines.append({"label": label, "amount": "Included" if s.transfers_booked else "Not included"})
+            lines.append({"label": label, "amount": TRANSFER_FEE_TBC if s.transfers_booked else "Not included"})
         elif prop in ALWAYS_SHOWN:
             lines.append({"label": label, "amount": "Not included"})
     receipt_desc = ", ".join(x for x in (s.p("campus"), spec, f"{n} nights" if n else "") if x)
